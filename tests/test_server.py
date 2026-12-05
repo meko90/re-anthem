@@ -70,6 +70,16 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertIn(f"<ip>{0x7F000001}</ip>", xml)
         self.assertIn("<secure>0</secure>", xml)
 
+    async def test_redirector_advertises_cert_hostname_with_tls(self):
+        from reanthem.redirector import render_server_instance
+        self.cfg.tls_cert = "finto.crt"
+        _, _, xml = await asyncio.to_thread(self._redirect)
+        self.cfg.tls_cert = ""
+        self.assertIn("<hostname>spring18.gosredirector.ea.com</hostname>", xml)
+        self.assertIn(f"<ip>{0x7F000001}</ip>", xml)       # IP reale, non quello EA
+        self.assertIn("<secure>1</secure>", xml)
+        self.assertIn("<ip>167772161</ip>", render_server_instance("x", "10.0.0.1", 1, False))
+
     async def test_redirector_other_paths_404(self):
         with self.assertRaises(urllib.error.HTTPError) as cm:
             await asyncio.to_thread(self._redirect, "/altro")

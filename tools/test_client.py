@@ -64,7 +64,9 @@ def main() -> None:
     bport = int(re.search(r"<port>(\d+)</port>", answer).group(1))
 
     framing = get_framing(cfg.framing)
-    raw = socket.create_connection((bhost, bport))
+    # con TLS l'hostname annunciato e' quello del certificato: ci colleghiamo a
+    # `host` ma verifichiamo il nome annunciato, come farebbe il gioco
+    raw = socket.create_connection((host if tls else bhost, bport))
     s = insecure_ctx().wrap_socket(raw, server_hostname=cfg.redirector_hostname) if tls else raw
     with s:
         call(s, framing, 1, Component.UTIL, 0x07, tdf.TdfStruct())

@@ -54,8 +54,26 @@ dallo script. La CA vale solo per il tuo utente e può firmare **solo**
 
 Riavvia Anthem e ricontrolla il log come al passo 3.
 - **Funziona:** il TLS è risolto senza toccare il gioco. È il risultato migliore possibile.
-- **Non funziona:** il client ha i certificati EA incorporati. Rimuovi la CA
-  (`tools\ca.ps1 -Rimuovi`) e passiamo alla modifica della propria copia del client.
+- **Non funziona** (è il risultato più probabile): l'analisi di anthem-serv mostra
+  che il client usa un proprio importatore di CA e un proprio elenco di certificati
+  fidati, non l'archivio di Windows. Rimuovi la CA (`tools\ca.ps1 -Rimuovi`) e passa
+  al passo 4b.
+
+## Passo 4b: caricatore CA di anthem-serv
+
+anthem-serv ha già risolto il problema con un **caricatore a runtime**. Mentre il gioco
+è in esecuzione, il caricatore chiama l'importatore di certificati del gioco stesso e
+gli aggiunge il nostro certificato pubblico.
+- Non modifica i file del gioco.
+- La verifica di certificato, hostname e firma resta attiva.
+
+È documentato nel loro `tools/windows/README.md`, nella sezione
+"Experimental local CA registration". Lo integreremo in Re-Anthem dopo aver
+confermato con la diagnostica che il nostro eseguibile corrisponde al loro.
+
+**Importante:** il redirector deve annunciare come hostname
+`spring18.gosredirector.ea.com` e non un indirizzo IP, altrimenti il gioco rifiuta
+l'handshake anche quando la CA è accettata. Re-Anthem lo fa già quando il TLS è attivo.
 
 ## Passo 5: se il TLS passa
 
