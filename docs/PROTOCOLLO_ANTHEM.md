@@ -11,6 +11,17 @@ Da verificare sul nostro client: il loro eseguibile è identificato con un hash
 SHA-256 nel loro `tools/windows/README.md`, e non c'è conferma che sia la stessa
 build 1.7.0.
 
+## Il nostro client (verificato il 5 dicembre 2026)
+
+- **Build:** `Anthem.exe` del 18 febbraio 2020, changelist 4222355, Frostbite 2017.7.
+  È l'ultima patch, la 1.7.x. SHA-256 `A4459EAFF47D6C4764FA6831BBC785FA094CCAB367768F858F0A4AE65F389091`.
+- **Build diversa da quella analizzata da anthem-serv** (`63cbc85f…`): i loro
+  indirizzi di memoria (caricatore CA, patch) vanno riadattati.
+- **Confermato nell'eseguibile:** `spring18.gosredirector.ea.com` (produzione, più
+  le varianti scert/sdev/stest), il percorso `redirector/getServerInstance`, le chiavi
+  `bigs_auth_url`, `bigs_default_url`, `bigs_ebs_url` e `bigs_env_name`, e
+  `nucleusConnectTrusted`. Coincide con quanto documentato qui sotto.
+
 ## Servizi e indirizzi
 
 | Servizio | Host | Porta | Protocollo |
