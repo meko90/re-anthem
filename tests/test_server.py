@@ -1,0 +1,136 @@
+"""Test end-to-end: redirector HTTPS/XML (qui in chiaro) + Blaze Fire2."""
+import asyncio
+import re
+import tempfile
+import unittest
+import urllib.request
+
+from reanthem.__main__ import Services
+from reanthem.blaze import tdf
+from reanthem.blaze.components import Component
+from reanthem.blaze.packet import MsgType, Packet, get_framing
+from reanthem.blaze_server import BlazeServer
+from reanthem.capture import CaptureLog
+from reanthem.config import Config
+from reanthem.db import Database
+from reanthem.http_server import HttpServer
+from reanthem.redirector import make_app as redirector_app
+
+
+class EndToEnd(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = Config(public_host="127.0.0.1", framing="fire2")
+        self.services = Services(self.cfg, Database(":memory:"), CaptureLog(self.tmp.name))
+        self.blaze = BlazeServer("blaze", self.services, "127.0.0.1", 0, "fire2")
+        await self.blaze.start()
+        self.cfg.blaze_port = self.blaze._server.sockets[0].getsockname()[1]
+        self.redirector = HttpServer(self.services, "127.0.0.1", 0, app=redirector_app(self.services),
+                                     name="redirector")
+        self.redirector.start()
+
+    async def asyncTearDown(self):
+        self.redirector.stop()
+        await self.blaze.stop()
+        self.tmp.cleanup()
+
+    async def _calls(self, *requests):
+        """Invia piu' richieste sulla STESSA connessione (come il client)."""
+        f = get_framing("fire2")
+        r, w = await asyncio.open_connection("127.0.0.1", self.cfg.blaze_port)
+        replies = []
+        try:
+            for mid, (comp, cmd, body) in enumerate(requests, 1):
+                w.write(f.build(Packet(comp, cmd, msg_id=mid, payload=tdf.encode(body))))
+                await w.drain()
+                buf = b""
+                while True:
+                    pkt, _ = f.try_parse(buf)
+                    if pkt:
+                        replies.append(pkt)
+                        break
+                    buf += await asyncio.wait_for(r.read(65536), 5)
+        finally:
+            w.close()
+            await w.wait_closed()
+        return replies
+
+    def _redirect(self, path="/redirector/getServerInstance", method="POST"):
+        body = b"<serverinstancerequest><name>anthem-1-pc</name><clientversion>1.7.0</clientversion></serverinstancerequest>"
+        req = urllib.request.Request(f"http://127.0.0.1:{self.redirector.port}{path}", data=body, method=method)
+        with urllib.request.urlopen(req) as resp:
+            return resp.status, resp.headers.get("Content-Type"), resp.read().decode()
+
+    async def test_redirector_xml_points_to_blaze(self):
+        status, ctype, xml = await asyncio.to_thread(self._redirect)
+        self.assertEqual((status, ctype), (200, "application/xml"))
+        self.assertIn("<serverinstanceinfo>", xml)
+        self.assertEqual(re.search(r"<port>(\d+)</port>", xml).group(1), str(self.cfg.blaze_port))
+        self.assertIn("<hostname>127.0.0.1</hostname>", xml)
+        self.assertIn(f"<ip>{0x7F000001}</ip>", xml)
+        self.assertIn("<secure>0</secure>", xml)
+
+    async def test_redirector_other_paths_404(self):
+        with self.assertRaises(urllib.error.HTTPError) as cm:
+            await asyncio.to_thread(self._redirect, "/altro")
+        self.assertEqual(cm.exception.code, 404)
+
+    async def test_login_flow(self):
+        pre, login, ents, token = await self._calls(
+            (Component.UTIL, 0x07, tdf.TdfStruct()),
+            (Component.AUTHENTICATION, 0x0A, tdf.TdfStruct().str("AUTH", "token-di-prova")),
+            (Component.AUTHENTICATION, 0x1D, tdf.TdfStruct()),
+            (Component.AUTHENTICATION, 0x46, tdf.TdfStruct()),
+        )
+        p = tdf.decode(pre.payload)
+        self.assertEqual(p.get("SVER"), "Blaze 15.1.1.7.5")
+        self.assertIn(Component.AUTHENTICATION, p.get("CIDS"))
+        self.assertIn("nucleusConnectTrusted", p.get("CONF").get("CONF").items)
+
+        sess = tdf.decode(login.payload).get("SESS")
+        pid = sess.get("PID")
+        self.assertTrue(sess.get("DSNM").startswith("Freelancer"))
+        # profilo iniziale creato al primo login
+        self.assertEqual(self.services.profiles.javelins(pid)[0]["kind"], "ranger")
+        self.assertEqual(self.services.last_login_by_ip["127.0.0.1"], pid)
+
+        nlst = tdf.decode(ents.payload).get("NLST").items
+        self.assertEqual({e.get("GNAM") for e in nlst}, {"Anthem1PC", "Anthem1GEN"})
+        self.assertTrue(tdf.decode(token.payload).get("ATOK"))
+
+    async def test_same_token_same_account(self):
+        (a,) = await self._calls((Component.AUTHENTICATION, 0x0A, tdf.TdfStruct().str("AUTH", "abc")))
+        (b,) = await self._calls((Component.AUTHENTICATION, 0x0A, tdf.TdfStruct().str("AUTH", "abc")))
+        self.assertEqual(tdf.decode(a.payload).get("SESS").get("UID"), tdf.decode(b.payload).get("SESS").get("UID"))
+
+    async def test_fetch_client_config_service_urls(self):
+        (r,) = await self._calls((Component.UTIL, 0x01, tdf.TdfStruct().str("CFID", "AnthemMainConfig")))
+        conf = tdf.decode(r.payload).get("CONF").items
+        self.assertEqual(conf["bigs_default_url"], self.cfg.bigs_url)
+        self.assertEqual(conf["nucleus_url"], f"{self.cfg.bigs_url}/nucleus")
+
+    async def test_acks_and_ping(self):
+        ping, ack, unknown = await self._calls(
+            (Component.UTIL, 0x02, tdf.TdfStruct()),
+            (Component.USER_SESSIONS, 0x14, tdf.TdfStruct()),
+            (0x1234, 0x5678, tdf.TdfStruct()),
+        )
+        self.assertGreater(tdf.decode(ping.payload).get("TIME"), 1_700_000_000)
+        self.assertEqual((ack.msg_type, ack.payload), (MsgType.REPLY, b""))
+        self.assertEqual((unknown.payload, unknown.error), (b"", 0))
+        self.assertIn("0x1234", self.services.capture.path.read_text(encoding="utf-8"))
+
+    async def test_fire2_ping_frame(self):
+        f = get_framing("fire2")
+        r, w = await asyncio.open_connection("127.0.0.1", self.cfg.blaze_port)
+        w.write(f.build(Packet(0, 0, MsgType.PING, 77)))
+        await w.drain()
+        data = await asyncio.wait_for(r.read(64), 5)
+        w.close()
+        await w.wait_closed()
+        pkt, _ = f.try_parse(data)
+        self.assertEqual((pkt.msg_type, pkt.msg_id), (MsgType.PING_REPLY, 77))
+
+
+if __name__ == "__main__":
+    unittest.main()

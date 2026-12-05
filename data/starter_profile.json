@@ -1,0 +1,11 @@
+{
+  "_nota": "Profilo iniziale di ogni nuovo personaggio. Le item_key sono segnaposto finche' non si conoscono quelle del client.",
+  "pilot_level": 1,
+  "currencies": { "coin": 0, "embers": 0 },
+  "javelins": ["ranger"],
+  "inventory": [
+    { "item_key": "weapon.starter_rifle", "quantity": 1,
+      "data": { "rarity": "common", "power": 1, "slot_type": "weapon" } }
+  ],
+  "loadouts": { "ranger": { "weapon_1": "weapon.starter_rifle" } }
+}

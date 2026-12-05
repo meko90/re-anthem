@@ -1,0 +1,5 @@
+{
+  "name": "Esempio Re-Anthem",
+  "version": "0.1.0",
+  "description": "Mod di esempio: mostra la struttura. Non attivo per default (aggiungilo a 'mods' in config.json)."
+}

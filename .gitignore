@@ -1,0 +1,8 @@
+__pycache__/
+captures/
+diagnostica/
+dist/
+data/*.db
+data/certs/
+data/server_secret
+config.json
