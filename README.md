@@ -47,6 +47,7 @@ tramite mod e patch.
 | `tools/tls_kit.py` | CA locale (vincolata ai soli host di Re-Anthem) e certificato del server |
 | `tools/ca.ps1` | Installa e rimuove la CA nell'archivio certificati dell'utente |
 | `tools/hosts.ps1` | Aggiunge e rimuove la riga del file `hosts`, con backup (come amministratore) |
+| `tools/sanitize_capture.py` | Anonimizza le catture prima di condividerle: token, email, IP, nomi |
 | `tools/patch.py` | Crea, verifica e installa le patch (zip con manifest e checksum) |
 | `tools/decode_packet.py` | Decodifica dump esadecimali di pacchetti Blaze |
 | `avvia-reanthem.bat` | Avvio con un clic: crea configurazione e certificati se mancano |
@@ -79,6 +80,20 @@ python tools/test_client.py
 ## Modding e patch
 
 Vedi [docs/MODDING.md](docs/MODDING.md).
+
+## Roadmap
+
+| Fase | Stato |
+|---|---|
+| Infrastruttura: redirector, Blaze Fire2/TDF, BIGS, database, pannello | ✅ |
+| Mod e patch server-side, strumenti di rilascio | ✅ |
+| Strumenti per la prova: TLS, hosts, diagnostica, anonimizzazione delle catture | ✅ |
+| Login completo con il client reale | 🔜 servono catture da chi ha un client funzionante |
+| Formati BIGS reali: personaggi, salvataggi, inventario, gameconfig | 🔜 da anthem-serv e dalle catture |
+| GameManager: Fort Tarsis, matchmaking, missioni | 🔜 |
+| Estrattore dei dati dalla copia dell'utente (identificativi degli oggetti) | 🔜 |
+
+**Vuoi contribuire?** Leggi [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Note legali
 

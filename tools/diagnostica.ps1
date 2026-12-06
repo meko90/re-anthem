@@ -14,10 +14,39 @@
   powershell -ExecutionPolicy Bypass -File tools\diagnostica.ps1
 #>
 param(
-    [string]$OutDir = (Join-Path $PSScriptRoot "..\diagnostica")
+    [string]$OutDir = (Join-Path $PSScriptRoot "..\diagnostica"),
+    # Attende l'avvio di Anthem (fino a N minuti), poi osserva le connessioni
+    # per $Osserva secondi prima di scrivere il rapporto.
+    [int]$Attendi = 0,
+    [int]$Osserva = 90
 )
 
 $ErrorActionPreference = "SilentlyContinue"
+$seen = @{}
+if ($Attendi -gt 0) {
+    Write-Host "In attesa dell'avvio di Anthem (max $Attendi minuti)..."
+    $deadline = (Get-Date).AddMinutes($Attendi)
+    while (-not (Get-Process | Where-Object { $_.ProcessName -match '^Anthem' }) -and (Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 2
+    }
+    $p0 = Get-Process | Where-Object { $_.ProcessName -match '^Anthem' }
+    if ($p0) {
+        Write-Host "Anthem avviato (PID $($p0.Id -join ', ')): osservo le connessioni per $Osserva secondi..."
+        $end = (Get-Date).AddSeconds($Osserva)
+        while ((Get-Date) -lt $end) {
+            $ids = (Get-Process | Where-Object { $_.ProcessName -match '^Anthem' }).Id
+            if ($ids) {
+                foreach ($c in (Get-NetTCPConnection -OwningProcess $ids)) {
+                    if ($c.RemoteAddress -notin '0.0.0.0', '::', '127.0.0.1', '::1') {
+                        $k = "$($c.RemoteAddress):$($c.RemotePort)"
+                        if (-not $seen.ContainsKey($k)) { $seen[$k] = "$(Get-Date -Format HH:mm:ss) $($c.State)" }
+                    }
+                }
+            }
+            Start-Sleep -Seconds 1
+        }
+    } else { Write-Host "Anthem non si e' avviato entro il tempo previsto." }
+}
 New-Item -ItemType Directory -Force $OutDir | Out-Null
 $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
 $out = Join-Path $OutDir "diag-$stamp.txt"
@@ -57,6 +86,10 @@ if ($procs) {
     $udp = Get-NetUDPEndpoint -OwningProcess $procs.Id
     if ($udp) { Add-Lines ($udp | Select-Object LocalAddress, LocalPort) } else { $lines.Add("nessuno") }
 } else { $lines.Add("(processo non attivo)") }
+
+Add-Section "Connessioni remote osservate durante l'attesa (prima volta vista)"
+if ($seen.Count) { $seen.GetEnumerator() | Sort-Object Value | ForEach-Object { $lines.Add("$($_.Value)  $($_.Key)") } }
+else { $lines.Add("nessuna (modalita' -Attendi non usata o nessuna connessione)") }
 
 # --- DNS -------------------------------------------------------------------
 Add-Section "Cache DNS - voci EA/BioWare/Anthem"
