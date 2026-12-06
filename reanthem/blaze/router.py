@@ -44,7 +44,23 @@ class Session:
     persona_id: int | None = None
     persona_name: str | None = None
     data: dict = field(default_factory=dict)
+    # invia subito una notifica (quindi PRIMA della risposta al comando in corso)
     send_notification: Callable[[Packet], Awaitable[None]] | None = None
+    # notifiche da inviare DOPO la risposta al comando in corso
+    after_reply: list = field(default_factory=list)
+
+    async def notify(self, component: int, command: int, body) -> None:
+        """Notifica immediata (prima della risposta). `body` e' un TdfStruct."""
+        from . import tdf
+        if self.send_notification:
+            await self.send_notification(Packet(component, command, MsgType.NOTIFICATION, 0,
+                                                payload=tdf.encode(body)))
+
+    def notify_after(self, component: int, command: int, body) -> None:
+        """Notifica da inviare subito dopo la risposta."""
+        from . import tdf
+        self.after_reply.append(Packet(component, command, MsgType.NOTIFICATION, 0,
+                                       payload=tdf.encode(body)))
 
 
 def handler(component: int, command: int):

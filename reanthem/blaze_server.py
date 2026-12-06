@@ -51,7 +51,6 @@ class BlazeServer:
         framing: Framing = get_framing(self.framing_name)
         capture = self.services.capture
         session = Session(peer=peer, services=self.services)
-        notif_id = 0
 
         async def send(p: Packet) -> None:
             capture.packet("out", peer, p)
@@ -59,9 +58,7 @@ class BlazeServer:
             await writer.drain()
 
         async def notify(p: Packet) -> None:
-            nonlocal notif_id
-            notif_id += 1
-            p.msg_id = notif_id
+            p.msg_id = 0          # le notifiche Fire2 usano msg_num 0 (anthem-serv)
             await send(p)
 
         session.send_notification = notify
@@ -87,6 +84,9 @@ class BlazeServer:
                     resp = await dispatch(session, pkt)
                     if resp is not None:
                         await send(resp)
+                    pending, session.after_reply = session.after_reply, []
+                    for notification in pending:
+                        await notify(notification)
         except (ConnectionResetError, asyncio.IncompleteReadError, ssl.SSLError) as e:
             log.info("[%s] %s disconnesso: %s", self.name, peer, e)
         finally:

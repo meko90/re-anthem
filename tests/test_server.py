@@ -39,17 +39,46 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         f = get_framing("fire2")
         r, w = await asyncio.open_connection("127.0.0.1", self.cfg.blaze_port)
         replies = []
+        self.events = []           # sequenza completa: ("reply"|"notif", comp, cmd)
+        self.notifications = []
+        buf = b""
         try:
             for mid, (comp, cmd, body) in enumerate(requests, 1):
                 w.write(f.build(Packet(comp, cmd, msg_id=mid, payload=tdf.encode(body))))
                 await w.drain()
-                buf = b""
-                while True:
-                    pkt, _ = f.try_parse(buf)
-                    if pkt:
+                got_reply = False
+                while not got_reply:
+                    pkt, used = f.try_parse(buf)
+                    if not pkt:
+                        try:
+                            chunk = await asyncio.wait_for(r.read(65536), 0.3 if got_reply else 5)
+                        except asyncio.TimeoutError:
+                            break
+                        buf += chunk
+                        continue
+                    buf = buf[used:]
+                    if pkt.msg_type == MsgType.NOTIFICATION:
+                        self.notifications.append(pkt)
+                        self.events.append(("notif", pkt.component, pkt.command))
+                    else:
                         replies.append(pkt)
-                        break
-                    buf += await asyncio.wait_for(r.read(65536), 5)
+                        self.events.append(("reply", pkt.component, pkt.command))
+                        got_reply = True
+            # raccoglie le notifiche inviate dopo l'ultima risposta
+            while True:
+                pkt, used = f.try_parse(buf)
+                if pkt:
+                    buf = buf[used:]
+                    self.notifications.append(pkt)
+                    self.events.append(("notif", pkt.component, pkt.command))
+                    continue
+                try:
+                    chunk = await asyncio.wait_for(r.read(65536), 0.3)
+                except asyncio.TimeoutError:
+                    break
+                if not chunk:
+                    break
+                buf += chunk
         finally:
             w.close()
             await w.wait_closed()
@@ -98,8 +127,10 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         self.assertIn("nucleusConnectTrusted", p.get("CONF").get("CONF").items)
 
         sess = tdf.decode(login.payload).get("SESS")
-        pid = sess.get("PID")
-        self.assertTrue(sess.get("DSNM").startswith("Freelancer"))
+        pid = sess.get("UID")
+        self.assertEqual(sess.get("PDTL").get("PID"), pid)
+        self.assertEqual(sess.get("PDTL").get("PLAT"), 4)
+        self.assertTrue(sess.get("PDTL").get("DSNM").startswith("Freelancer"))
         # profilo iniziale creato al primo login
         self.assertEqual(self.services.profiles.javelins(pid)[0]["kind"], "ranger")
         self.assertEqual(self.services.last_login_by_ip["127.0.0.1"], pid)
@@ -107,6 +138,27 @@ class EndToEnd(unittest.IsolatedAsyncioTestCase):
         nlst = tdf.decode(ents.payload).get("NLST").items
         self.assertEqual({e.get("GNAM") for e in nlst}, {"Anthem1PC", "Anthem1GEN"})
         self.assertTrue(tdf.decode(token.payload).get("ATOK"))
+
+    async def test_session_notifications_order(self):
+        US = Component.USER_SESSIONS
+        await self._calls(
+            (Component.AUTHENTICATION, 0x0A, tdf.TdfStruct().str("AUTH", "ordine")),
+            (Component.UTIL, 0x08, tdf.TdfStruct()),
+            (US, 0x14, tdf.TdfStruct()),
+        )
+        self.assertEqual(self.events, [
+            ("notif", US, 0x08), ("reply", Component.AUTHENTICATION, 0x0A),   # flag hardware prima del login
+            ("notif", US, 0x05), ("reply", Component.UTIL, 0x08),             # attributo prima di postAuth
+            ("notif", US, 0x02),                                               # dati estesi dopo postAuth
+            ("reply", US, 0x14), ("notif", US, 0x01),                          # chiave di sessione dopo
+        ])
+        self.assertTrue(all(n.msg_id == 0 for n in self.notifications))
+        hw = tdf.decode(self.notifications[0].payload)
+        self.assertEqual(hw.get("PLAT"), 4)
+        self.assertEqual(hw.get("CGID")[0], US)
+        ext = tdf.decode(self.notifications[2].payload).get("DATA")
+        self.assertEqual(ext.get("ULST")[0], US)
+        self.assertTrue(ext.get("USER").get("NAME").startswith("Freelancer"))
 
     async def test_same_token_same_account(self):
         (a,) = await self._calls((Component.AUTHENTICATION, 0x0A, tdf.TdfStruct().str("AUTH", "abc")))

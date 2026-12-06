@@ -11,10 +11,13 @@ from pathlib import Path
 
 from ...mods import mod_overlay
 from ..components import Component
-from ..router import handler, register_acks, registered
+from ..router import handler, register_acks
 from ..tdf import TdfMap, TdfStruct, TdfType
+from . import session_data as sd
 
 BLAZE_SERVER_VERSION = "Blaze 15.1.1.7.5"   # valore atteso dal client (confermato)
+# Componenti dichiarati in preAuth (CIDS), come il server di anthem-serv
+SUPPORTED_COMPONENTS = [0x0001, 0x0004, 0x0007, 0x0009, 0x000A, 0x000B, 0x000F, 0x0019, 0x001C, 0x7802]
 
 
 def _str_map(d: dict) -> TdfMap:
@@ -47,7 +50,7 @@ async def ping(session, req):
 async def pre_auth(session, req):
     cfg = session.services.config
     session.data["preauth"] = req.to_python()
-    components = sorted({comp for comp, _ in registered()})
+    components = SUPPORTED_COMPONENTS
     conf = _str_map({
         "connIdleTimeout": "40s",
         "defaultRequestTimeout": "20s",
@@ -71,12 +74,22 @@ async def pre_auth(session, req):
 
 @handler(Component.UTIL, 0x08)
 async def post_auth(session, req):
-    # Il server originale invia anche alcune notifiche dopo postAuth:
-    # da aggiungere quando ne conosceremo il contenuto dalle catture.
+    # Adattato da anthem-serv (KingSplugorf): attributo dei dati estesi PRIMA
+    # della risposta, dati estesi della sessione (con l'utente) DOPO.
+    pid, name = session.persona_id or 0, session.persona_name or ""
+    await session.notify(Component.USER_SESSIONS, sd.NOTIFY_EXTENDED_DATA_ATTRIBUTE,
+                         TdfStruct().int("FLGS", 3).int("ID", pid))
+    session.notify_after(Component.USER_SESSIONS, sd.NOTIFY_EXTENDED_DATA,
+                         TdfStruct().struct("DATA", sd.session_data(pid, name, None, with_user=True)))
+    tele = TdfStruct()
+    for tag, value in (("ADRS", ""), ("ANON", 0), ("DISA", ""), ("EDCT", 0), ("FILT", ""), ("LOC", 0),
+                       ("MINR", 0), ("NOOK", ""), ("PORT", 0), ("SDLY", 15000), ("SESS", ""), ("SKEY", ""),
+                       ("SPCT", 0), ("STIM", "Default"), ("SVNM", "")):
+        tele.str(tag, value) if isinstance(value, str) else tele.int(tag, value)
     return (TdfStruct()
-            .struct("TELE", TdfStruct().int("SDLY", 15000).str("STIM", "Default"))
-            .struct("TICK", TdfStruct())
-            .struct("UROP", TdfStruct()))
+            .struct("TELE", tele)
+            .struct("TICK", TdfStruct().str("ADRS", "").int("PORT", 0).str("SKEY", ""))
+            .struct("UROP", TdfStruct().int("TMOP", 0).int("UID", pid)))
 
 
 @handler(Component.UTIL, 0x01)

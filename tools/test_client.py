@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from reanthem.blaze import tdf  # noqa: E402
 from reanthem.blaze.components import Component, describe  # noqa: E402
-from reanthem.blaze.packet import Packet, get_framing  # noqa: E402
+from reanthem.blaze.packet import MsgType, Packet, get_framing  # noqa: E402
 from reanthem.config import Config  # noqa: E402
 
 
@@ -36,7 +36,11 @@ def call(sock, framing, msg_id, comp, cmd, body: tdf.TdfStruct):
     sock.sendall(framing.build(Packet(comp, cmd, msg_id=msg_id, payload=tdf.encode(body))))
     buf = b""
     while True:
-        pkt, _ = framing.try_parse(buf)
+        pkt, used = framing.try_parse(buf)
+        if pkt and pkt.msg_type == MsgType.NOTIFICATION:
+            print(f"<- notifica {describe(pkt.component, pkt.command)}")
+            buf = buf[used:]
+            continue
         if pkt:
             print(f"<- {describe(pkt.component, pkt.command)} err=0x{pkt.error:X}")
             decoded = tdf.decode(pkt.payload)
@@ -73,7 +77,7 @@ def main() -> None:
         login = call(s, framing, 2, Component.AUTHENTICATION, 0x0A, tdf.TdfStruct().str("AUTH", "test-client"))
         call(s, framing, 3, Component.AUTHENTICATION, 0x1D, tdf.TdfStruct())
         call(s, framing, 4, Component.UTIL, 0x01, tdf.TdfStruct().str("CFID", "AnthemMainConfig"))
-    pid = login.get("SESS").get("PID")
+    pid = login.get("SESS").get("UID")
 
     with urllib.request.urlopen(f"{cfg.bigs_url}/api/character/{pid}/characters") as r:
         print("<- BIGS personaggi:", r.read().decode())

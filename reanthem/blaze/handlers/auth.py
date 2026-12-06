@@ -11,6 +11,7 @@ import time
 from ..components import Component
 from ..router import handler
 from ..tdf import TdfList, TdfStruct, TdfType
+from . import session_data as sd
 
 ENTITLEMENT_GROUPS = ("Anthem1PC", "Anthem1GEN")   # confermati
 RELEASE_DATE = "2019-02-22T00:00Z"
@@ -51,27 +52,21 @@ def login_session(session, identity: str):
 
 @handler(Component.AUTHENTICATION, 0x0A)
 async def login(session, req):
-    account_id, persona = login_session(session, _identity(session, req))
-    now = int(time.time())
+    # Formato adattato da anthem-serv (KingSplugorf): notifica dei flag hardware
+    # PRIMA della risposta, poi la risposta con SESS/PDTL.
+    _, persona = login_session(session, _identity(session, req))
+    pid, name = persona["id"], persona["name"]
+    await session.notify(Component.USER_SESSIONS, sd.NOTIFY_HARDWARE_FLAGS, sd.hardware_flags(pid, name))
+    pdtl = (TdfStruct()
+            .str("DSNM", name).int("LAST", 0).int("PID", pid)
+            .int("PLAT", sd.PLATFORM_PC).int("STAS", 0).int("XREF", pid))
     sess = (TdfStruct()
-            .int("BUID", persona["id"])
-            .str("DSNM", persona["name"])
-            .int("FRST", 0)
-            .str("KEY", f"reanthem-{account_id}-{now}")
-            .int("LAST", now)
-            .int("LLOG", now)
-            .str("MAIL", f"{persona['name'].lower()}@reanthem.local")
-            .struct("PDTL", _persona_struct(persona["id"], persona["name"]))
-            .int("PID", persona["id"])
-            .int("UID", account_id))
+            .int("1CON", 0).int("BUID", pid).int("FRST", 0).str("KEY", "0")
+            .int("LLOG", int(time.time())).str("MAIL", sd.player_mail(name))
+            .struct("PDTL", pdtl).int("UID", pid))
     return (TdfStruct()
-            .int("ANON", 0)
-            .int("ERRC", 0)
-            .int("NTOS", 0)
-            .struct("SESS", sess)
-            .str("SKEY", "0")
-            .int("SPAM", 0)
-            .int("UNDR", 0))
+            .int("CNTX", 0).int("ERRC", 0).str("SKEY", "0").int("ANON", 0).int("NTOS", 0)
+            .struct("SESS", sess).int("SPAM", 0).int("UNDR", 0))
 
 
 @handler(Component.AUTHENTICATION, 0x1D)

@@ -88,8 +88,10 @@ Vedi [docs/MODDING.md](docs/MODDING.md).
 | Infrastruttura: redirector, Blaze Fire2/TDF, BIGS, database, pannello | ✅ |
 | Mod e patch server-side, strumenti di rilascio | ✅ |
 | Strumenti per la prova: TLS, hosts, diagnostica, anonimizzazione delle catture | ✅ |
+| Login e notifiche di sessione nel formato di anthem-serv (verificato col client) | ✅ |
+| BIGS: token, piloti, salvataggi nel formato di anthem-serv | ✅ |
 | Login completo con il client reale | 🔜 servono catture da chi ha un client funzionante |
-| Formati BIGS reali: personaggi, salvataggi, inventario, gameconfig | 🔜 da anthem-serv e dalle catture |
+| BIGS: inventario, loadout, gameconfig, sblocchi, playercard | 🔜 da anthem-serv e dalle catture |
 | GameManager: Fort Tarsis, matchmaking, missioni | 🔜 |
 | Estrattore dei dati dalla copia dell'utente (identificativi degli oggetti) | 🔜 |
 

@@ -92,6 +92,28 @@ Tutti gli altri indirizzi il client li riceve dal server stesso.
 Lo stato dichiarato dal loro README: il loot delle missioni non viene conservato,
 il catalogo delle ricette è vuoto e il crafting non è implementato.
 
+## Già portato in Re-Anthem da anthem-serv (dicembre 2026)
+
+- **Login (0x0A):** prima della risposta parte la notifica UserSessions 0x08 con i flag
+  hardware. La risposta contiene `SESS` con `PDTL`, dove `PLAT` vale 4 (PC).
+- **postAuth (0x08):** la notifica 0x7802/0x05 (attributo) arriva prima della risposta,
+  la 0x7802/0x02 (dati estesi con `USER`) arriva dopo.
+- **updateNetworkInfo (0x14):** risposta vuota, poi la notifica 0x7802/0x01 con la chiave
+  di sessione.
+- **Notifiche:** usano `msg_num` 0.
+- **preAuth:** `CIDS` è l'elenco fisso dei componenti, come nel server originale.
+- **BIGS `/connect/token`:** il client cerca nel testo `"access_token" : "` e
+  `"expires_in" : `, **con gli spazi attorno ai due punti**. La risposta va scritta così,
+  a mano.
+- **BIGS `/token` e `/` (scambio):** campi `access_token`, `refresh_token`, `id_token`;
+  per lo scambio `token`, `expires` ed `expiresInSec`.
+- **Piloti:** `{"characters": [{"character": {...}, "characterId": "1"}]}`, più piloti
+  per persona, con i campi skills, name, gender, xp, level, playTime, appearanceData e lancerName.
+- **Salvataggi:** GET restituisce `persistenceJsonData`, cioè un array JSON in forma di
+  stringa. PUT riceve `persistenceJsonProp` con le modifiche, unite in base a `DefinitionId`.
+- **Soglie XP dei livelli:** sono dati del gioco, quindi Re-Anthem non le include. Ogni
+  giocatore può fornirle in `data/gameconfig/pilot_levels.json`.
+
 ## TLS: il blocco confermato
 
 Il loro README dice chiaramente che `Anthem.exe` **deve essere già modificato**

@@ -72,29 +72,75 @@ class BigsTests(unittest.TestCase):
                                             "127.0.0.1"))
         return None if r is None else (r[0], json.loads(r[2]))
 
-    def test_token_roundtrip(self):
-        status, tok = self.req("POST", "/connect/token")
-        self.assertEqual((status, tok["expires_in"]), (200, 86400))
-        claims = bigs.verify_token(tok["access_token"], bigs._secret())
-        self.assertEqual(claims["sub"], str(self.pid))
-        self.assertIsNone(bigs.verify_token(tok["access_token"][:-2] + "xx", bigs._secret()))
-        # stesse route anche sotto /nucleus e /auth
-        self.assertEqual(self.req("POST", "/nucleus/token")[0], 200)
-        self.assertEqual(self.req("POST", "/auth/")[0], 200)
+    def raw(self, method, path, body=b""):
+        return bigs.handle(self.s, HttpRequest(method, path, "", {}, body, "127.0.0.1"))
 
-    def test_characters(self):
-        status, chars = self.req("GET", f"/api/character/{self.pid}/characters")
-        self.assertEqual((status, chars[0]["lancerName"], chars[0]["level"]), (200, "Pilota", 1))
-        self.req("PUT", f"/api/character/{self.pid}/characters/{self.pid}/name", {"name": "Nuovo"})
-        _, ch = self.req("GET", f"/api/character/{self.pid}/characters/active")
-        self.assertEqual(ch["name"], "Nuovo")
-        self.assertEqual(self.req("GET", "/api/character/999/characters")[0], 404)
-
-    def test_persistence(self):
-        status, r = self.req("PUT", f"/api/character/{self.pid}/persistence", {"blob": [1, 2, 3]})
+    def test_connect_token_exact_spacing(self):
+        # il client cerca i motivi testuali con gli spazi attorno ai due punti
+        status, _, body = self.raw("POST", "/connect/token", b"grant_type=client_credentials")
+        text = body.decode()
         self.assertEqual(status, 200)
-        self.assertIn("transactionId", r)
-        self.assertEqual(self.req("GET", f"/api/character/{self.pid}/persistence")[1], {"blob": [1, 2, 3]})
+        self.assertIn('"access_token" : "', text)
+        self.assertIn('"expires_in" : 86400', text)
+        claims = bigs.verify_token(json.loads(text)["access_token"], bigs._secret())
+        self.assertEqual((claims["sub"], claims["psid"], claims["usage"]), (str(self.pid), self.pid, "server"))
+
+    def test_token_endpoints(self):
+        _, tok = self.req("POST", "/token")
+        self.assertEqual(set(tok), {"access_token", "token_type", "expires_in", "refresh_token", "id_token"})
+        self.assertIsNone(bigs.verify_token(tok["access_token"][:-2] + "xx", bigs._secret()))
+        _, ex = self.req("POST", "/auth/", {"tokenType": "x", "clientId": "y"})   # scambio, sotto /auth
+        self.assertEqual((ex["expires"], ex["expiresInSec"]), (86400, 86400))
+        self.assertTrue(bigs.verify_token(ex["token"], bigs._secret()))
+        self.assertEqual(self.req("POST", "/nucleus/token")[0], 200)
+        self.assertEqual(self.req("GET", "/")[1], {})
+
+    def test_characters_format(self):
+        base = f"/api/character/{self.pid}/characters"
+        _, lst = self.req("GET", base)
+        (entry,) = lst["characters"]
+        self.assertEqual(entry["characterId"], "1")
+        self.assertEqual(set(entry["character"]), {"skills", "name", "gender", "xp", "level",
+                                                   "playTime", "appearanceData", "lancerName"})
+        self.assertEqual(entry["character"]["lancerName"], "Pilota")
+
+        self.assertEqual(self.req("PUT", f"{base}/1/name", {"name": "Nuovo"})[1], {})
+        self.req("PUT", f"{base}/1/gender", {"gender": "Female"})
+        self.req("POST", f"{base}/1/appearance", {"appearanceData": "abc"})
+        _, active = self.req("GET", f"{base}/active")
+        self.assertEqual((active["characterId"], active["character"]["name"], active["character"]["gender"],
+                          active["character"]["appearanceData"]), ("1", "Nuovo", "Female", "abc"))
+        _, one = self.req("GET", f"{base}/1")
+        self.assertEqual(one["character"]["name"], "Nuovo")
+        self.assertEqual(self.req("GET", f"{base}/99")[1], {})
+
+    def test_create_pilot(self):
+        base = f"/api/character/{self.pid}/characters"
+        status, created = self.req("POST", base, {"character": {"name": "Seconda", "gender": "Male"}})
+        self.assertEqual((status, created["characterId"], created["character"]["gender"]), (200, "2", "Male"))
+        self.assertEqual(len(self.req("GET", base)[1]["characters"]), 2)
+        self.assertEqual(self.req("POST", base, {"name": "x" * 65})[0], 400)
+        self.assertEqual(self.req("POST", base, {"gender": "Altro"})[1]["character"]["gender"], "")
+
+    def test_level_from_optional_thresholds(self):
+        self.s.db.kv_set(self.pid, "xp:1", 3500)
+        base = f"/api/character/{self.pid}/characters/active"
+        self.assertEqual(self.req("GET", base)[1]["character"]["level"], 1)   # nessuna tabella: livello salvato
+        write(Path("data/gameconfig/pilot_levels.json"), [1000, 3000, 6000])
+        self.assertEqual(self.req("GET", base)[1]["character"]["level"], 3)
+
+    def test_persistence_merge(self):
+        path = "/api/character/1/persistence"
+        _, empty = self.req("GET", path)
+        self.assertEqual(json.loads(empty["persistenceJsonData"]), [])
+        first = [{"DefinitionId": 10, "RegisteredDefPropArray": [1]}, {"DefinitionId": 20, "RegisteredDefPropArray": []}]
+        status, r = self.req("PUT", path, {"transactionId": "t-1", "persistenceJsonProp": json.dumps(first)})
+        self.assertEqual((status, r["transactionId"]), (200, "t-1"))
+        self.req("PUT", path, {"transactionId": "t-2",
+                               "persistenceJsonProp": json.dumps([{"DefinitionId": 10, "RegisteredDefPropArray": [2]}])})
+        data = json.loads(self.req("GET", path)[1]["persistenceJsonData"])
+        self.assertEqual(data, [{"DefinitionId": 10, "RegisteredDefPropArray": [2]},
+                                {"DefinitionId": 20, "RegisteredDefPropArray": []}])
 
     def test_gameconfig_uses_mods(self):
         write(Path("data/gameconfig/loottables.json"), {"drop_rate": 1.0})

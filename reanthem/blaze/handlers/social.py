@@ -8,6 +8,7 @@ from __future__ import annotations
 from ..components import Component
 from ..router import handler, register_acks
 from ..tdf import TdfList, TdfStruct, TdfType
+from . import session_data as sd
 
 
 def _user(row) -> TdfStruct:
@@ -39,5 +40,20 @@ async def get_lists(session, req):
     return TdfStruct().list("LMAP", TdfList(TdfType.STRUCT, [friend_list]))
 
 
-register_acks(Component.USER_SESSIONS, 0x08, 0x14)
+@handler(Component.USER_SESSIONS, 0x14)
+async def update_network_info(session, req):
+    # Adattato da anthem-serv (KingSplugorf): risposta vuota, poi notifica della
+    # chiave di sessione con l'indirizzo che il client ha dichiarato (INFO.ADDR).
+    info = req.get("INFO")
+    address = info.get("ADDR") if isinstance(info, TdfStruct) else None
+    pid = session.persona_id or 0
+    session.notify_after(Component.USER_SESSIONS, sd.NOTIFY_SESSION_KEY,
+                         TdfStruct()
+                         .struct("DATA", sd.session_data(pid, session.persona_name or "", address, False))
+                         .int("SUBS", 1)
+                         .int("USID", pid))
+    return None
+
+
+register_acks(Component.USER_SESSIONS, 0x08)
 register_acks(Component.ASSOCIATION_LISTS, 0x01, 0x02, 0x03, 0x04, 0x05, 0x07, 0x08, 0x0A)
